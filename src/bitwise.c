@@ -341,13 +341,16 @@ long oggpackB_look1(oggpack_buffer *b){
 }
 
 void oggpack_adv(oggpack_buffer *b,int bits){
-  bits+=b->endbit;
+  ogg_int64_t advance;
 
-  if(b->endbyte > b->storage-((bits+7)>>3)) goto overflow;
+  /* Widen so bits+endbit and the +7 byte rounding cannot overflow int. */
+  advance=(ogg_int64_t)bits+b->endbit;
 
-  b->ptr+=bits/8;
-  b->endbyte+=bits/8;
-  b->endbit=bits&7;
+  if(b->endbyte > b->storage-((advance+7)>>3)) goto overflow;
+
+  b->ptr+=(long)(advance/8);
+  b->endbyte+=(long)(advance/8);
+  b->endbit=(int)(advance&7);
   return;
 
  overflow:
@@ -799,6 +802,27 @@ void copytestB(int prefill, int copy){
 
 }
 
+/* INT_MAX-7 bits at endbit 7 overflows int rounding on a 1-byte buffer. */
+void advroundingtest(int msb){
+  unsigned char source=0;
+  oggpack_buffer read;
+
+  if(msb)
+    oggpackB_readinit(&read,&source,1);
+  else
+    oggpack_readinit(&read,&source,1);
+  read.endbit=7;
+  if(msb)
+    oggpackB_adv(&read,INT_MAX-7);
+  else
+    oggpack_adv(&read,INT_MAX-7);
+  if(read.ptr!=NULL || read.endbyte!=read.storage || read.endbit!=1){
+    fprintf(stderr,"ptr=%p endbyte=%ld storage=%ld endbit=%d\n",
+            (void *)read.ptr,read.endbyte,read.storage,read.endbit);
+    report("large advance did not fail!\n");
+  }
+}
+
 int main(void){
   unsigned char *buffer;
   long bytes,i,j;
@@ -1080,7 +1104,15 @@ int main(void){
       if(j&0x7)
         copytestB(j,i);
   
-  fprintf(stderr,"ok.      \n\n");
+  fprintf(stderr,"ok.      \n");
+
+  fprintf(stderr,"\nTesting advance rounding overflow (LSb): ");
+  advroundingtest(0);
+  fprintf(stderr,"ok.");
+
+  fprintf(stderr,"\nTesting advance rounding overflow (MSb): ");
+  advroundingtest(1);
+  fprintf(stderr,"ok.\n\n");
 
   return(0);
 }
